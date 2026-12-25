@@ -139,7 +139,7 @@ impl State {
         list(&mut out, &self.now.disks, |out, d| {
             let _ = write!(out, "[{},{},{},{}]", quote(&d.mount), d.total, d.used, short(d.inodes));
         });
-        out.push_str(r#"],"cores_now":["#);
+        out.push_str(r#"],"busy":["#);
         list(&mut out, &self.now.cores, |out, c| out.push_str(&short(*c)));
         out.push_str(r#"],"top":["#);
         list(&mut out, &self.now.processes, |out, (name, count, cpu, bytes)| {
@@ -384,7 +384,7 @@ mod tests {
             cores: 2,
         };
         let json = s.report(&host, 12000, 198);
-        assert!(json.contains(r#""host":"web\\1""#) && json.contains(r#"["/a \"b\"\u000a",9,3,1.5]],"cores_now":[5,6.25],"top":[["x",2,0.5,8]]"#), "{json}");
+        assert!(json.contains(r#""host":"web\\1""#) && json.contains(r#"["/a \"b\"\u000a",9,3,1.5]],"busy":[5,6.25],"top":[["x",2,0.5,8]]"#), "{json}");
         assert!(json.ends_with(r#""hot":[],"p":[[199,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,95,0,0]]}"#), "{json}");
     }
 

@@ -4,6 +4,7 @@ on:
     branches: [main, dev]
     tags: ['v*']
   pull_request:
+concurrency: { group: 'build-${{ github.ref }}', cancel-in-progress: true }
 permissions:
   contents: read
 jobs:
