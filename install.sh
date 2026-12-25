@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs, updates or removes the MonitorFlare node. Your own MonitorFlare serves this file:
-#   curl -fsSL https://status.example.com/node.sh | sudo sh -s -- <token>      install, or change the token
-#   curl -fsSL https://status.example.com/node.sh | sudo sh                    update
-#   curl -fsSL https://status.example.com/node.sh | sudo sh -s -- uninstall    remove everything
+#   curl -fsSL https://status.example.com/node.sh | sh -s -- <token>      install, or change the token
+#   curl -fsSL https://status.example.com/node.sh | sh                    update
+#   curl -fsSL https://status.example.com/node.sh | sh -s -- uninstall    remove everything
 set -eu
 
 BIN=/usr/local/bin/monitorflare-node
@@ -115,8 +115,17 @@ UNIT_END
 
 # In a function, so a download that stops halfway runs nothing.
 main() {
-  [ "$(id -u)" = 0 ] || fail "run it as root, with sudo"
   [ "$(uname -s)" = Linux ] || fail "only Linux is supported"
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null 2>&1 || fail "run it as root"
+    # The script comes through a pipe, so it is fetched again for sudo to run.
+    self=$(mktemp)
+    fetch "${MF_URL:?run the command that the panel shows}/node.sh" "$self"
+    code=0
+    sudo sh "$self" "$@" || code=$?
+    rm -f "$self"
+    exit "$code"
+  fi
   [ -d /run/systemd/system ] || fail "this server does not use systemd, which the node needs"
   if [ "${1:-}" = uninstall ]; then uninstall; else install_node "${1:-}"; fi
 }
