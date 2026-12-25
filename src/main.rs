@@ -118,9 +118,8 @@ fn main() {
         let time = now();
         let ended = time / 60 != minute;
         if ended {
-            let (memory, disks) = (metrics::memory(), metrics::disks());
-            let point = meter.finish(minute, &memory, &disks);
-            state.lock().unwrap().add(point, memory, disks);
+            let (point, snapshot) = meter.finish(minute);
+            state.lock().unwrap().add(point, snapshot);
             minute = time / 60;
             minutes += 1;
         } else {
