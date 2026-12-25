@@ -50,7 +50,12 @@ pub fn parse_memory(text: &str) -> Memory {
     // Kernels before 3.14 have no MemAvailable.
     let free = get("MemAvailable").unwrap_or_else(|| of("MemFree") + of("Buffers") + of("Cached"));
     let swap_total = of("SwapTotal");
-    Memory { total, used: total.saturating_sub(free), swap_total, swap_used: swap_total.saturating_sub(of("SwapFree")) }
+    Memory {
+        total,
+        used: total.saturating_sub(free),
+        swap_total,
+        swap_used: swap_total.saturating_sub(of("SwapFree")),
+    }
 }
 
 /// Received and sent bytes. Bridges, tunnels and containers repeat the traffic of the real card, so they are
@@ -66,7 +71,11 @@ pub fn parse_network(text: &str, real: impl Fn(&str) -> bool) -> (u64, u64) {
         .filter(|(name, ..)| *name != "lo")
         .collect();
     let any_real = cards.iter().any(|(name, ..)| real(name));
-    let virtual_card = |name: &str| ["docker", "veth", "br-", "virbr", "tun", "tap", "wg", "cni", "flannel"].iter().any(|p| name.starts_with(p));
+    let virtual_card = |name: &str| {
+        ["docker", "veth", "br-", "virbr", "tun", "tap", "wg", "cni", "flannel"]
+            .iter()
+            .any(|p| name.starts_with(p))
+    };
     cards
         .iter()
         .filter(|(name, ..)| if any_real { real(name) } else { !virtual_card(name) })
@@ -113,7 +122,12 @@ fn disk(mount: String) -> Option<Disk> {
     let used = blocks.saturating_sub(free);
     // Like df: the part reserved for root does not count as free.
     let percent = used as f64 * 100.0 / (used + open).max(1) as f64;
-    Some(Disk { mount, total: blocks * size, used: used * size, percent })
+    Some(Disk {
+        mount,
+        total: blocks * size,
+        used: used * size,
+        percent,
+    })
 }
 
 pub fn read(path: &str) -> String {
@@ -162,7 +176,9 @@ mod tests {
 
     #[test]
     fn memory_with_and_without_available() {
-        let m = parse_memory("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 600 kB\nBuffers: 50 kB\nCached: 200 kB\nSwapCached: 9 kB\nSwapTotal: 10 kB\nSwapFree: 4 kB\n");
+        let m = parse_memory(
+            "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 600 kB\nBuffers: 50 kB\nCached: 200 kB\nSwapCached: 9 kB\nSwapTotal: 10 kB\nSwapFree: 4 kB\n",
+        );
         assert_eq!((m.used, m.swap_used), (400 * 1024, 6 * 1024));
         assert_eq!(parse_memory("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 200 kB\n").used, 650 * 1024);
         assert_eq!(parse_memory(""), Memory::default());
@@ -170,7 +186,8 @@ mod tests {
 
     #[test]
     fn network_counts_the_real_card_once() {
-        let text = "Inter-|   Receive\n face |bytes\n    lo: 9 0 0 0 0 0 0 0 9 0\n  eth0:100 0 0 0 0 0 0 0 40 0\ndocker0: 70 0 0 0 0 0 0 0 30 0\nvenet0: 5 0 0 0 0 0 0 0 6 0\n";
+        let text =
+            "Inter-|   Receive\n face |bytes\n    lo: 9 0 0 0 0 0 0 0 9 0\n  eth0:100 0 0 0 0 0 0 0 40 0\ndocker0: 70 0 0 0 0 0 0 0 30 0\nvenet0: 5 0 0 0 0 0 0 0 6 0\n";
         assert_eq!(parse_network(text, |n| n == "eth0"), (100, 40));
         assert_eq!(parse_network(text, |_| false), (105, 46));
     }

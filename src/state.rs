@@ -33,7 +33,11 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Self {
-        Plan { interval: 5, limits: [0.0; 3], port: 0 }
+        Plan {
+            interval: 5,
+            limits: [0.0; 3],
+            port: 0,
+        }
     }
 }
 
@@ -46,7 +50,11 @@ impl Plan {
         if !(1.0..=60.0).contains(&interval) || !(0.0..=65535.0).contains(&port) || limits.iter().any(|l| !(0.0..=100.0).contains(l)) {
             return None;
         }
-        Some(Plan { interval: interval as u64, limits, port: port as u16 })
+        Some(Plan {
+            interval: interval as u64,
+            limits,
+            port: port as u16,
+        })
     }
 }
 
@@ -108,8 +116,16 @@ impl State {
         let _ = write!(
             out,
             r#"{{"v":"{}","now":{now},"host":{},"os":{},"kernel":{},"cpu":{},"arch":"{}","cores":{},"up":{},"mem":{},"swap":{},"disks":["#,
-            env!("CARGO_PKG_VERSION"), quote(&host.name), quote(&host.os), quote(&host.kernel), quote(&host.cpu), std::env::consts::ARCH, host.cores,
-            metrics::uptime(), self.memory.total, self.memory.swap_total,
+            env!("CARGO_PKG_VERSION"),
+            quote(&host.name),
+            quote(&host.os),
+            quote(&host.kernel),
+            quote(&host.cpu),
+            std::env::consts::ARCH,
+            host.cores,
+            metrics::uptime(),
+            self.memory.total,
+            self.memory.swap_total,
         );
         for (i, d) in self.disks.iter().enumerate() {
             let _ = write!(out, "{}[{},{},{}]", if i > 0 { "," } else { "" }, quote(&d.mount), d.total, d.used);
@@ -127,7 +143,16 @@ impl State {
             let _ = write!(
                 out,
                 "{}[{},{:.1},{:.1},{:.1},{:.1},{:.2},{},{},{:.1}]",
-                if i > 0 { "," } else { "" }, p.minute, p.cpu, p.cpu_max, p.mem, p.swap, p.load, p.rx, p.tx, p.disk
+                if i > 0 { "," } else { "" },
+                p.minute,
+                p.cpu,
+                p.cpu_max,
+                p.mem,
+                p.swap,
+                p.load,
+                p.rx,
+                p.tx,
+                p.disk
             );
         }
         out.push_str("]}");
@@ -147,7 +172,11 @@ impl Host {
     pub fn read() -> Host {
         let field = |text: &str, key: &str, sep: char| {
             text.lines()
-                .find_map(|l| l.split_once(sep).filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().trim_matches('"').to_string()))
+                .find_map(|l| {
+                    l.split_once(sep)
+                        .filter(|(k, _)| k.trim() == key)
+                        .map(|(_, v)| v.trim().trim_matches('"').to_string())
+                })
                 .unwrap_or_default()
         };
         let line = |path| metrics::read(path).trim().to_string();
@@ -171,7 +200,11 @@ pub struct Meter {
 impl Meter {
     pub fn new() -> Meter {
         let cpu = metrics::cpu();
-        Meter { start: (cpu, metrics::network(), std::time::Instant::now()), last: cpu, max: 0.0 }
+        Meter {
+            start: (cpu, metrics::network(), std::time::Instant::now()),
+            last: cpu,
+            max: 0.0,
+        }
     }
 
     pub fn sample(&mut self) {
@@ -198,7 +231,11 @@ impl Meter {
             tx: net.1.saturating_sub(tx0) / seconds,
             disk: disks.iter().map(|d| d.percent).fold(0.0, f64::max),
         };
-        *self = Meter { start: (self.last, net, std::time::Instant::now()), last: self.last, max: 0.0 };
+        *self = Meter {
+            start: (self.last, net, std::time::Instant::now()),
+            last: self.last,
+            max: 0.0,
+        };
         point
     }
 }
@@ -226,12 +263,25 @@ mod tests {
     use super::*;
 
     fn point(minute: u64, cpu: f64) -> Point {
-        Point { minute, cpu, cpu_max: cpu, mem: 10.0, swap: 0.0, load: 0.5, rx: 1, tx: 2, disk: 95.0 }
+        Point {
+            minute,
+            cpu,
+            cpu_max: cpu,
+            mem: 10.0,
+            swap: 0.0,
+            load: 0.5,
+            rx: 1,
+            tx: 2,
+            disk: 95.0,
+        }
     }
 
     #[test]
     fn a_limit_needs_three_readings_each_way() {
-        let mut s = State { plan: Plan::parse("5 90 0 0 0").unwrap(), ..Default::default() };
+        let mut s = State {
+            plan: Plan::parse("5 90 0 0 0").unwrap(),
+            ..Default::default()
+        };
         let mut feed = |cpu| {
             let n = s.points.len() as u64;
             s.add(point(n, cpu), Memory::default(), vec![]);
@@ -248,10 +298,25 @@ mod tests {
     fn report_holds_only_what_is_new_and_is_safe_json() {
         let mut s = State::default();
         for n in 0..200 {
-            s.add(point(n, 1.0), Memory { total: 8, ..Default::default() }, vec![Disk { mount: "/a \"b\"\n".into(), total: 9, used: 3, percent: 33.0 }]);
+            s.add(
+                point(n, 1.0),
+                Memory { total: 8, ..Default::default() },
+                vec![Disk {
+                    mount: "/a \"b\"\n".into(),
+                    total: 9,
+                    used: 3,
+                    percent: 33.0,
+                }],
+            );
         }
         assert_eq!((s.points.len(), s.points[0].minute), (KEEP, 80));
-        let host = Host { name: "web\\1".into(), os: "Debian".into(), kernel: "6".into(), cpu: "x".into(), cores: 2 };
+        let host = Host {
+            name: "web\\1".into(),
+            os: "Debian".into(),
+            kernel: "6".into(),
+            cpu: "x".into(),
+            cores: 2,
+        };
         let json = s.report(&host, 12000, 198);
         assert!(json.contains(r#""host":"web\\1""#) && json.contains(r#"["/a \"b\"\u000a",9,3]"#), "{json}");
         assert!(json.ends_with(r#""hot":[],"p":[[199,1.0,1.0,10.0,0.0,0.50,1,2,95.0]]}"#), "{json}");
@@ -259,8 +324,26 @@ mod tests {
 
     #[test]
     fn plans() {
-        assert_eq!(Plan::parse("1 90 85.5 0 9797\n"), Some(Plan { interval: 1, limits: [90.0, 85.5, 0.0], port: 9797 }));
-        for bad in ["", "5", "0 1 1 1 0", "5 101 1 1 0", "5 1 1 1 70000", "5 a 1 1 0", "5 1 1 1 0 9", "<html>", "NaN 1 1 1 0", "5 NaN 1 1 0"] {
+        assert_eq!(
+            Plan::parse("1 90 85.5 0 9797\n"),
+            Some(Plan {
+                interval: 1,
+                limits: [90.0, 85.5, 0.0],
+                port: 9797
+            })
+        );
+        for bad in [
+            "",
+            "5",
+            "0 1 1 1 0",
+            "5 101 1 1 0",
+            "5 1 1 1 70000",
+            "5 a 1 1 0",
+            "5 1 1 1 0 9",
+            "<html>",
+            "NaN 1 1 1 0",
+            "5 NaN 1 1 0",
+        ] {
             assert_eq!(Plan::parse(bad), None, "{bad}");
         }
     }

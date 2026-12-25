@@ -30,7 +30,13 @@ struct Panel {
 
 impl Panel {
     fn from_env() -> Result<Panel, String> {
-        let var = |name: &str| std::env::var(name).map(|v| v.trim().to_string()).ok().filter(|v| !v.is_empty()).ok_or(format!("{name} is not set"));
+        let var = |name: &str| {
+            std::env::var(name)
+                .map(|v| v.trim().to_string())
+                .ok()
+                .filter(|v| !v.is_empty())
+                .ok_or(format!("{name} is not set"))
+        };
         let url = var("MF_URL")?.trim_end_matches('/').to_string();
         // The token goes with every report, so it never travels unencrypted, except to this machine in tests.
         if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") {
@@ -41,11 +47,20 @@ impl Panel {
             .user_agent(concat!("monitorflare-node/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Ok(Panel { agent, url: format!("{url}/api/node/report"), token: var("MF_TOKEN")? })
+        Ok(Panel {
+            agent,
+            url: format!("{url}/api/node/report"),
+            token: var("MF_TOKEN")?,
+        })
     }
 
     fn send(&self, report: String) -> Result<Plan, Refusal> {
-        let sent = self.agent.post(&self.url).header("Authorization", &format!("Bearer {}", self.token)).header("Content-Type", "application/json").send(report.as_bytes());
+        let sent = self
+            .agent
+            .post(&self.url)
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .send(report.as_bytes());
         match sent {
             Ok(mut answer) => {
                 let text = answer.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();

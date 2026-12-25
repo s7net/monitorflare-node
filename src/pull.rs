@@ -4,7 +4,10 @@
 //! Question: `MF1 <nonce> <after> <cpu> <mem> <disk> <hmac-sha256 of what comes before>\n`
 //! Answer:   12 random bytes, then the report with AES-256-GCM and the nonce as extra data.
 use crate::state::{Host, State};
-use ring::{aead, digest, hmac, rand::{SecureRandom, SystemRandom}};
+use ring::{
+    aead, digest, hmac,
+    rand::{SecureRandom, SystemRandom},
+};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,7 +52,9 @@ impl Keys {
         let mut iv = [0u8; aead::NONCE_LEN];
         SystemRandom::new().fill(&mut iv).ok()?;
         let mut data = report.into_bytes();
-        self.answer.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(iv), aead::Aad::from(nonce.as_bytes()), &mut data).ok()?;
+        self.answer
+            .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(iv), aead::Aad::from(nonce.as_bytes()), &mut data)
+            .ok()?;
         Some([&iv[..], &data].concat())
     }
 }
@@ -67,7 +72,9 @@ fn question(stream: &mut TcpStream) -> Option<String> {
     let mut part = [0u8; LINE];
     while !line.contains(&b'\n') {
         // The whole question has one deadline, so sending it byte by byte does not hold the place longer.
-        stream.set_read_timeout(Some(end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?)).ok()?;
+        stream
+            .set_read_timeout(Some(end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?))
+            .ok()?;
         let n = stream.read(&mut part).ok()?;
         if n == 0 || line.len() + n > LINE {
             return None;
