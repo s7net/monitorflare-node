@@ -18,9 +18,9 @@ jobs:
       - run: |
           note() { echo "::error::$1 $(tail -25 "$RUNNER_TEMP/log" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' '~')"; exit 1; }
           cd panel
-          bun install --frozen-lockfile > "$RUNNER_TEMP/log" 2>&1 || note install
-          npx wrangler d1 migrations apply monitorflare --local </dev/null > "$RUNNER_TEMP/log" 2>&1 || note migrations
-          nohup npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only > "$RUNNER_TEMP/log" 2>&1 &
-          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8799/api/version && exit 0; sleep 1; done
+          timeout 90 bun install --frozen-lockfile > "$RUNNER_TEMP/log" 2>&1 || note install
+          timeout 90 npx wrangler d1 migrations apply monitorflare --local </dev/null > "$RUNNER_TEMP/log" 2>&1 || note migrations
+          CI=1 nohup npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only </dev/null > "$RUNNER_TEMP/log" 2>&1 &
+          for _ in $(seq 25); do curl -fs -m 5 -o /dev/null http://127.0.0.1:8799/api/version && exit 0; sleep 1; done
           note start
       - run: timeout 400 bash tests/e2e.sh
