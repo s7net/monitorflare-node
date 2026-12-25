@@ -67,12 +67,9 @@ pub fn parse_memory(text: &str) -> Memory {
     // Kernels before 3.14 have no MemAvailable.
     let free = get("MemAvailable").unwrap_or_else(|| of("MemFree") + of("Buffers") + of("Cached"));
     let swap_total = of("SwapTotal");
-    Memory {
-        total,
-        used: total.saturating_sub(free),
-        swap_total,
-        swap_used: swap_total.saturating_sub(of("SwapFree")),
-    }
+    let used = total.saturating_sub(free);
+    let cache = (of("Buffers") + of("Cached") + of("SReclaimable")).saturating_sub(of("Shmem")).min(total - used);
+    Memory { total, used, cache, swap_total, swap_used: swap_total.saturating_sub(of("SwapFree")) }
 }
 
 /// Received and sent bytes, and packets that failed or were dropped. Bridges, tunnels and containers repeat the
@@ -144,16 +141,13 @@ fn disk(mount: String) -> Option<Disk> {
         return None;
     }
     #[allow(clippy::unnecessary_cast)] // The field types differ between platforms.
-    let (size, blocks, free, open, files, files_free) = (s.f_frsize as u64, s.f_blocks as u64, s.f_bfree as u64, s.f_bavail as u64, s.f_files as u64, s.f_ffree as u64);
+    let (size, blocks, free, open, files, files_free) =
+        (s.f_frsize as u64, s.f_blocks as u64, s.f_bfree as u64, s.f_bavail as u64, s.f_files as u64, s.f_ffree as u64);
     let used = blocks.saturating_sub(free);
     // Like df: the part reserved for root does not count as free.
     let percent = used as f64 * 100.0 / (used + open).max(1) as f64;
-    Some(Disk {
-        mount,
-        total: blocks * size,
-        used: used * size,
-        percent,
-    })
+    let inodes = files.saturating_sub(files_free) as f64 * 100.0 / files.max(1) as f64;
+    Some(Disk { mount, total: blocks * size, used: used * size, percent, inodes })
 }
 
 pub fn read(path: &str) -> String {
