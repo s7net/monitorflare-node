@@ -76,6 +76,8 @@ pub struct State {
     pub plan: Plan,
     /// Unknown until there are enough readings, so a restart neither clears an alert nor repeats it.
     pub hot: Option<[bool; 3]>,
+    /// When the panel last asked for the numbers, in minutes.
+    pub asked: u64,
     memory: Memory,
     disks: Vec<Disk>,
 }

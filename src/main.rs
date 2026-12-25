@@ -133,7 +133,9 @@ fn main() {
                 // Every minute at first, then every five.
                 ended && (fails < 5 || minutes % 5 == 0)
             } else {
-                let every = if s.plan.port > 0 { 60 } else { s.plan.interval };
+                // A server that nobody asks, for example because its port is closed, reports by itself meanwhile.
+                let asked = s.plan.port > 0 && s.asked + 15 > minute;
+                let every = if asked { 60 } else { s.plan.interval };
                 // The first minutes go out at once, so the panel shows a new server without waiting.
                 ended && (minutes <= 3 || (minute + turn(&panel.token)) % every == 0 || s.hot != told && s.hot.is_some())
             };

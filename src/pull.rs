@@ -90,6 +90,7 @@ fn answer(mut stream: TcpStream, keys: &Keys, state: &Mutex<State>, host: &Host)
     let report = {
         let mut s = state.lock().ok()?;
         s.plan.limits = limits;
+        s.asked = crate::now() / 60;
         s.report(host, crate::now(), after)
     };
     stream.set_write_timeout(Some(PATIENCE)).ok()?;
