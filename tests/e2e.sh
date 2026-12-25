@@ -42,7 +42,7 @@ install "$(jq -r .token <<<"$new")"
 for _ in $(seq 20); do ss -ltn | grep -q :9797 && break; sleep 1; done
 # Nothing is said to someone without the key.
 [ -z "$(printf 'GET / HTTP/1.1\r\n\r\n' | timeout 8 nc 127.0.0.1 9797 | head -c 100)" ]
-curl -fsS "$P/cdn-cgi/handler/scheduled" >/dev/null
+curl -fsS "$P/__scheduled?cron=*+*+*+*+*" >/dev/null
 wait_for 10 "$other" .state up
 [ "$(field "$other" .closed)" = false ]
 
