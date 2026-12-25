@@ -1,0 +1,25 @@
+# The command that the panel shows, with the files of the latest release.
+name: published
+on: { workflow_dispatch: , push: { branches: [published-test] }, workflow_run: { workflows: [build], types: [completed], branches: ['v*'] } }
+permissions: { contents: read }
+jobs:
+  install:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    env: { PUBLISHED: '1' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: { repository: s7net/MonitorFlare, path: panel }
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          set -o pipefail
+          cd panel && bun install --frozen-lockfile >/dev/null && (cd web && (npm ci || npm install) >/dev/null && npm run build >/dev/null)
+          npx wrangler d1 migrations apply monitorflare --local </dev/null >/dev/null
+          (npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only > ../panel.log 2>&1 &)
+          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8799/api/version && exit 0; sleep 1; done
+          echo "::error::$(tail -30 ../panel.log | tr '\n' '~')"; exit 1
+      - run: timeout 400 bash tests/e2e.sh

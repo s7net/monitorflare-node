@@ -1,0 +1,59 @@
+#!/bin/bash
+# Installs the node on this machine with systemd against a local MonitorFlare on port 8799, in both modes, and removes it.
+# Usage: tests/e2e.sh <program>. With PUBLISHED=1 it runs the command from the panel instead, with the released files.
+set -euo pipefail
+exec 3>&1
+trap 'echo "::error::line $LINENO: $(sudo journalctl -u monitorflare-node -n 20 --no-pager -o cat 2>&1 | tr "\n" "~")"' ERR
+P=http://127.0.0.1:8799
+say() { echo "== $*" >&3; }
+COOKIE="auth=$(curl -fsS $P/api/auth/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"local-test-only"}' | jq -r .token)"
+api() { curl -fsS -H "cookie: $COOKIE" -H 'Content-Type: application/json' "$@"; }
+field() { api $P/api/admin/nodes | jq -r ".nodes[] | select(.id == \"$1\") | $2"; }
+# wait_for <seconds> <id> <jq filter> <expected>
+wait_for() { for _ in $(seq "$1"); do [ "$(field "$2" "$3")" = "$4" ] && return; sleep 1; done; echo "::error::$3 is $(field "$2" "$3"), not $4; $(api $P/api/admin/nodes | jq -c .)"; return 1; }
+if [ -n "${PUBLISHED:-}" ]; then install() { curl -fsSL $P/node.sh | sh -s -- "$@"; }
+else install() { sudo MF_URL=$P MF_BIN="$BIN" sh install.sh "$@"; }; BIN=$(realpath "$1"); fi
+
+say "a wrong token changes nothing"
+if install abc.def; then echo "::error::a wrong token was accepted"; exit 1; fi
+[ ! -e /etc/monitorflare-node.env ] && [ ! -e /usr/local/bin/monitorflare-node ]
+
+say "the server sends"
+new=$(api $P/api/admin/nodes -d '{"name":"push","every":1}'); id=$(jq -r .id <<<"$new")
+install "$(jq -r .token <<<"$new")"
+[ "$(field "$id" .state)" = up ]
+[ "$(sudo stat -c %a /etc/monitorflare-node.env)" = 600 ]
+systemctl is-enabled -q monitorflare-node
+wait_for 150 "$id" '.last != null' true
+field "$id" . | jq -e --argjson cores "$(nproc)" --arg host "$(hostname)" '.info.cores == $cores and .info.host == $host and .last[3] > 1 and .last[8] > 1 and (.info.disks | length) > 0 and .info.disks[0][0] == "/"'
+pid=$(systemctl show -p MainPID --value monitorflare-node)
+[ "$(ps -o user= -p "$pid")" != root ]
+used=$(awk -v k="$(getconf CLK_TCK)" '{print ($14 + $15) * 1000 / k}' "/proc/$pid/stat"); age=$(ps -o etimes= -p "$pid" | tr -d ' ')
+echo "::notice::memory $(awk '/VmRSS/{print $2}' "/proc/$pid/status") kB (private $(sudo awk '/^Private/{s+=$2} END{print s}' "/proc/$pid/smaps_rollup") kB), CPU $used ms in $age s, $(sudo ls "/proc/$pid/task" | wc -l) thread(s)"
+[ "$(awk '/VmRSS/{print $2}' "/proc/$pid/status")" -lt 16000 ]
+
+say "running it again without a token updates it"
+install
+sleep 1; [ "$(systemctl show -p MainPID --value monitorflare-node)" != "$pid" ]
+
+say "MonitorFlare asks"
+new=$(api $P/api/admin/nodes -d '{"name":"pull","mode":"pull","every":1,"address":"127.0.0.1","port":9797}'); other=$(jq -r .id <<<"$new")
+install "$(jq -r .token <<<"$new")"
+for _ in $(seq 20); do ss -ltn | grep -q :9797 && break; sleep 1; done
+# Nothing is said to someone without the key.
+[ -z "$(printf 'GET / HTTP/1.1\r\n\r\n' | timeout 8 nc 127.0.0.1 9797 | head -c 100)" ]
+curl -fsS "$P/cdn-cgi/handler/scheduled" >/dev/null
+wait_for 10 "$other" .state up
+[ "$(field "$other" .closed)" = false ]
+
+say "removed in the panel: it stops by itself"
+api -X DELETE "$P/api/admin/nodes/$other" >/dev/null
+sudo systemctl restart monitorflare-node
+for _ in $(seq 15); do systemctl is-active -q monitorflare-node || break; sleep 1; done
+sleep 12; ! systemctl is-active -q monitorflare-node
+
+say "uninstall leaves nothing"
+install uninstall
+for f in /usr/local/bin/monitorflare-node /etc/monitorflare-node.env /etc/systemd/system/monitorflare-node.service; do [ ! -e "$f" ]; done
+ls -A /usr/local/bin | { ! grep monitorflare; }
+echo "::notice::installation test passed on $(uname -m)"

@@ -8,7 +8,9 @@ permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: x86_64, os: ubuntu-latest }
@@ -29,6 +31,17 @@ jobs:
           mkdir dist && cp "target/$TARGET/release/monitorflare-node" "dist/monitorflare-node-${{ matrix.arch }}"
           cd dist && sha256sum "monitorflare-node-${{ matrix.arch }}" > "monitorflare-node-${{ matrix.arch }}.sha256"
           file monitorflare-node-*; echo "::notice::${{ matrix.arch }}: $(stat -c %s "monitorflare-node-${{ matrix.arch }}") bytes"
+      - uses: actions/checkout@v5
+        with: { repository: s7net/MonitorFlare, path: panel }
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          set -o pipefail
+          cd panel && bun install --frozen-lockfile >/dev/null && (cd web && (npm ci || npm install) >/dev/null && npm run build >/dev/null)
+          npx wrangler d1 migrations apply monitorflare --local </dev/null >/dev/null
+          (npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only > ../panel.log 2>&1 &)
+          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8799/api/version && exit 0; sleep 1; done
+          echo "::error::$(tail -30 ../panel.log | tr '\n' '~')"; exit 1
+      - run: timeout 400 bash tests/e2e.sh "target/$TARGET/release/monitorflare-node"
       - uses: actions/upload-artifact@v5
         with: { name: 'node-${{ matrix.arch }}', path: dist }
   release:
