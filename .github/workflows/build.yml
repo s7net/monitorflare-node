@@ -35,12 +35,13 @@ jobs:
         with: { repository: s7net/MonitorFlare, path: panel }
       - uses: oven-sh/setup-bun@v2
       - run: |
-          set -o pipefail
-          cd panel && bun install --frozen-lockfile >/dev/null && (cd web && (npm ci || npm install) >/dev/null && npm run build >/dev/null)
-          npx wrangler d1 migrations apply monitorflare --local </dev/null >/dev/null
-          (npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only > ../panel.log 2>&1 &)
+          note() { echo "::error::$1 $(tail -25 "$RUNNER_TEMP/log" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' '~')"; exit 1; }
+          cd panel
+          bun install --frozen-lockfile > "$RUNNER_TEMP/log" 2>&1 || note install
+          npx wrangler d1 migrations apply monitorflare --local </dev/null > "$RUNNER_TEMP/log" 2>&1 || note migrations
+          nohup npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only > "$RUNNER_TEMP/log" 2>&1 &
           for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8799/api/version && exit 0; sleep 1; done
-          echo "::error::$(tail -30 ../panel.log | tr '\n' '~')"; exit 1
+          note start
       - run: timeout 400 bash tests/e2e.sh "target/$TARGET/release/monitorflare-node"
       - uses: actions/upload-artifact@v5
         with: { name: 'node-${{ matrix.arch }}', path: dist }
