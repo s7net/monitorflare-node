@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the node on this machine with systemd against a local MonitorFlare on port 8799, in both modes, and removes it.
 # Usage: tests/e2e.sh <program>. With PUBLISHED=1 it runs the command from the panel instead, with the released files.
-set -euo pipefail
+set -Eeuo pipefail
 exec 3>&1
 trap 'echo "::error::line $LINENO: $(sudo journalctl -u monitorflare-node -n 20 --no-pager -o cat 2>&1 | tr "\n" "~")"' ERR
 P=http://127.0.0.1:8799
@@ -47,7 +47,7 @@ wait_for 10 "$other" .state up
 [ "$(field "$other" .closed)" = false ]
 
 say "removed in the panel: it stops by itself"
-api -X DELETE "$P/api/admin/nodes/$other" >/dev/null
+curl -fsS -X DELETE -H "cookie: $COOKIE" "$P/api/admin/nodes/$other" >/dev/null
 sudo systemctl restart monitorflare-node
 for _ in $(seq 15); do systemctl is-active -q monitorflare-node || break; sleep 1; done
 sleep 12; ! systemctl is-active -q monitorflare-node
