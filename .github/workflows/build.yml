@@ -38,6 +38,8 @@ jobs:
       - run: |
           note() { echo "::error::$1 $(tail -25 "$RUNNER_TEMP/log" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' '~')"; exit 1; }
           cd panel
+          printf '%s\n' 'name = "monitorflare"' 'main = "src/index.ts"' 'compatibility_date = "2024-09-23"' 'compatibility_flags = ["nodejs_compat_v2"]' \
+            '[[d1_databases]]' 'binding = "DB"' 'database_name = "monitorflare"' 'database_id = "local"' > wrangler.toml
           timeout 90 bun install --frozen-lockfile > "$RUNNER_TEMP/log" 2>&1 || note install
           timeout 90 npx wrangler d1 migrations apply monitorflare --local </dev/null > "$RUNNER_TEMP/log" 2>&1 || note migrations
           CI=1 nohup npx wrangler dev --port 8799 --test-scheduled --var ADMIN_PASSWORD:local-test-only </dev/null > "$RUNNER_TEMP/log" 2>&1 &
