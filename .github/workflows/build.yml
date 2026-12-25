@@ -1,0 +1,45 @@
+name: build
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-latest }
+          - { arch: aarch64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add "$TARGET" && sudo apt-get install -y -qq musl-tools
+      # Failures are written as annotations, which are readable without signing in.
+      - run: |
+          set -o pipefail
+          note() { echo "::error::$(grep -vE '^ +(Compiling|Downloaded)' out | tail -60 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          cargo test --locked --target "$TARGET" 2>&1 | tee out || note
+          cargo build --locked --release --target "$TARGET" 2>&1 | tee out || note
+      - run: |
+          mkdir dist && cp "target/$TARGET/release/monitorflare-node" "dist/monitorflare-node-${{ matrix.arch }}"
+          cd dist && sha256sum "monitorflare-node-${{ matrix.arch }}" > "monitorflare-node-${{ matrix.arch }}.sha256"
+          file monitorflare-node-*; echo "::notice::${{ matrix.arch }}: $(stat -c %s "monitorflare-node-${{ matrix.arch }}") bytes"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'node-${{ matrix.arch }}', path: dist }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* install.sh --verify-tag --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

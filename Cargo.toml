@@ -1,0 +1,19 @@
+[package]
+name = "monitorflare-node"
+version = "0.1.0"
+edition = "2021"
+description = "Sends a Linux server's CPU, memory, disk and network numbers to MonitorFlare"
+license = "MIT"
+repository = "https://github.com/s7net/monitorflare-node"
+
+[dependencies]
+libc = "0.2"
+ring = "0.17"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
