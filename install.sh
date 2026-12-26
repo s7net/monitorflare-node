@@ -6,6 +6,7 @@
 set -eu
 
 BIN=/usr/local/bin/monitorflare-node
+COMMAND=/usr/local/bin/mf-node
 CONF=/etc/monitorflare-node.env
 UNIT=/etc/systemd/system/monitorflare-node.service
 
@@ -19,9 +20,93 @@ fetch() {
 
 uninstall() {
   systemctl disable --now monitorflare-node >/dev/null 2>&1 || true
-  rm -f "$BIN" "$CONF" "$UNIT"
+  rm -f "$BIN" "$COMMAND" "$CONF" "$UNIT"
   systemctl daemon-reload
   say "MonitorFlare node was removed from this server."
+}
+
+# The command people type on the server afterwards.
+write_command() {
+  cat > "$1" <<'COMMAND_END'
+#!/bin/sh
+# Looks after the MonitorFlare node on this server. Written by its installer.
+set -eu
+BIN=/usr/local/bin/monitorflare-node
+CONF=/etc/monitorflare-node.env
+SERVICE=monitorflare-node
+
+help() {
+  cat <<'HELP_END'
+mf-node: the MonitorFlare node on this server
+
+  mf-node status      is it running, which version, and its last messages
+  mf-node test        can it reach your MonitorFlare?
+  mf-node logs        follow its messages (Ctrl+C to leave)
+  mf-node update      install the newest version
+  mf-node restart     start it again
+  mf-node stop        stop it until "mf-node start" or the next reboot
+  mf-node start       start it
+  mf-node version     the installed version
+  mf-node uninstall   remove it from this server
+HELP_END
+}
+setting() { sed -n "s/^$1=//p" "$CONF"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+status() {
+  state=$(systemctl is-active "$SERVICE" || true)
+  if [ "$state" = active ]; then state="running since $(systemctl show -p ActiveEnterTimestamp "$SERVICE" | cut -d= -f2-)"; fi
+  printf 'State:    %s\nVersion:  %s\nPanel:    %s\n\nLast messages:\n' "$state" "$("$BIN" --version)" "$(setting MF_URL)"
+  journalctl -u "$SERVICE" -n 5 --no-pager -o short-iso
+  systemctl is-active --quiet "$SERVICE"
+}
+test_panel() {
+  MF_URL=$(setting MF_URL) MF_TOKEN=$(setting MF_TOKEN) "$BIN" --check >/dev/null || exit 1
+  echo "Connected: $(setting MF_URL) accepts this server."
+}
+update() {
+  url=$(setting MF_URL)
+  old=$("$BIN" --version)
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 --connect-timeout 15 -o "$script" "$url/node.sh"
+  else wget -q -T 15 -O "$script" "$url/node.sh"; fi || fail "could not reach $url"
+  sh "$script"
+  new=$("$BIN" --version)
+  if [ "$old" = "$new" ]; then echo "Version $new was already the newest."; else echo "Updated from $old to $new."; fi
+}
+uninstall() {
+  systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
+  rm -f "$BIN" "$CONF" "/etc/systemd/system/$SERVICE.service" /usr/local/bin/mf-node
+  systemctl daemon-reload
+  echo "MonitorFlare node was removed from this server."
+}
+
+# In a function, because an update replaces this file while it runs.
+main() {
+  case ${1:-help} in
+    help|-h|--help) help; exit ;;
+    version|-v|--version) "$BIN" --version; exit ;;
+    status|test|logs|update|restart|stop|start|uninstall) ;;
+    *) help >&2; exit 2 ;;
+  esac
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null 2>&1 || fail "run it as root"
+    exec sudo /usr/local/bin/mf-node "$@"
+  fi
+  case $1 in
+    status) status ;;
+    test) test_panel ;;
+    logs) exec journalctl -u "$SERVICE" -n 50 -f -o short-iso ;;
+    update) update ;;
+    uninstall) uninstall ;;
+    *) systemctl "$1" "$SERVICE"; echo "Done: $1" ;;
+  esac
+  exit
+}
+main "$@"
+COMMAND_END
+  chmod 755 "$1"
 }
 
 install_node() {
@@ -59,6 +144,8 @@ install_node() {
   (umask 077; printf 'MF_URL=%s\nMF_TOKEN=%s\n' "$url" "$token" > "$work/env")
   mv -f "$work/env" "$CONF"
   mv -f "$work/node" "$BIN"
+  write_command "$work/command"
+  mv -f "$work/command" "$COMMAND"
 
   # systemd before 235 cannot make a user by itself.
   version=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
@@ -95,7 +182,7 @@ CapabilityBoundingSet=
 [Install]
 WantedBy=multi-user.target
 UNIT_END
-  if command -v restorecon >/dev/null 2>&1; then restorecon "$BIN" "$CONF" "$UNIT" >/dev/null 2>&1 || true; fi
+  if command -v restorecon >/dev/null 2>&1; then restorecon "$BIN" "$COMMAND" "$CONF" "$UNIT" >/dev/null 2>&1 || true; fi
   systemctl daemon-reload
   systemctl enable monitorflare-node >/dev/null 2>&1
   systemctl restart monitorflare-node
@@ -111,6 +198,7 @@ UNIT_END
   sleep 2
   systemctl is-active --quiet monitorflare-node || fail "it did not start; see: journalctl -u monitorflare-node"
   say "Done. This server now shows in MonitorFlare."
+  say "Type mf-node to see what you can do here, for example: mf-node status"
 }
 
 # In a function, so a download that stops halfway runs nothing.

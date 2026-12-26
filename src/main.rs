@@ -79,6 +79,10 @@ fn turn(token: &str) -> u64 {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let panel = Panel::from_env().unwrap_or_else(|e| {
         eprintln!("{e}");
         exit(1)

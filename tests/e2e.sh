@@ -36,6 +36,18 @@ say "running it again without a token updates it"
 install
 sleep 1; [ "$(systemctl show -p MainPID --value monitorflare-node)" != "$pid" ]
 
+say "the mf-node command"
+mf-node status | grep "^State: *running" >/dev/null
+mf-node test | grep "^Connected" >/dev/null
+mf-node | grep "mf-node update" >/dev/null
+if mf-node nonsense 2>/dev/null; then exit 1; fi
+mf-node stop; if systemctl is-active -q monitorflare-node; then exit 1; fi
+if mf-node status >/dev/null; then exit 1; fi
+mf-node start; systemctl is-active -q monitorflare-node
+[ "$(mf-node version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
+# The panel hands out released files only.
+if [ -n "${PUBLISHED:-}" ]; then mf-node update | grep "already the newest" >/dev/null; fi
+
 say "MonitorFlare asks"
 new=$(api $P/api/admin/nodes -d '{"name":"pull","mode":"pull","every":1,"address":"127.0.0.1","port":9797}'); other=$(jq -r .id <<<"$new")
 install "$(jq -r .token <<<"$new")"
@@ -53,7 +65,8 @@ for _ in $(seq 15); do systemctl is-active -q monitorflare-node || break; sleep 
 sleep 12; ! systemctl is-active -q monitorflare-node
 
 say "uninstall leaves nothing"
+mf-node uninstall
 install uninstall
 for f in /usr/local/bin/monitorflare-node /etc/monitorflare-node.env /etc/systemd/system/monitorflare-node.service; do [ ! -e "$f" ]; done
-ls -A /usr/local/bin | { ! grep monitorflare; }
+ls -A /usr/local/bin | { ! grep -E 'monitorflare|mf-node'; }
 echo "::notice::installation test passed on $(uname -m)"

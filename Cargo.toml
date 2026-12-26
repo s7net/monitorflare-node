@@ -1,6 +1,6 @@
 [package]
 name = "monitorflare-node"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Sends a Linux server's CPU, memory, disk and network numbers to MonitorFlare"
 license = "MIT"
