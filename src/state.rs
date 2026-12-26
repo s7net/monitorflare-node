@@ -267,7 +267,7 @@ impl Live {
     pub fn report(&mut self, host: &Host) -> String {
         let age = self.meter.as_ref().map(|m| m.start.at.elapsed());
         // Two open pages share a reading instead of cutting each other's stretch short.
-        if age.is_some_and(|a| a < Duration::from_secs(3)) && !self.report.is_empty() {
+        if age.is_some_and(|a| a < Duration::from_millis(800)) && !self.report.is_empty() {
             return self.report.clone();
         }
         if age.is_none_or(|a| a > Duration::from_secs(30)) {

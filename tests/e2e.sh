@@ -37,7 +37,12 @@ say "live numbers while the page is open"
 live_for() { for _ in $(seq "$1"); do api "$P/api/admin/nodes/$2/live" | jq -e '.supported and .at > 0 and (.point | length) == 51 and .info.cores > 0' >/dev/null && return; sleep 1; done; echo "::error::no live numbers: $(api "$P/api/admin/nodes/$2/live" | head -c 300)"; return 1; }
 live_for 20 "$id"
 first=$(api "$P/api/admin/nodes/$id/live" | jq .at); sleep 7
-[ "$(api "$P/api/admin/nodes/$id/live" | jq .at)" -gt "$first" ]
+api "$P/api/admin/nodes/$id/live" | jq -e --argjson first "$first" '.at > $first' >/dev/null
+# Every second when the page wants that, and nothing any more once it is closed.
+api "$P/api/admin/nodes/$id/live?every=1" >/dev/null; sleep 6; first=$(api "$P/api/admin/nodes/$id/live?every=1" | jq .at); sleep 3
+api "$P/api/admin/nodes/$id/live?every=1" | jq -e --argjson first "$first" '.at > $first + 1' >/dev/null
+api "$P/api/admin/nodes/$id/live?every=0" >/dev/null; sleep 3
+api "$P/api/admin/nodes/$id/live?every=1" | jq -e '.supported and .at == null' >/dev/null
 
 say "running it again without a token updates it"
 install

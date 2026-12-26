@@ -8,7 +8,7 @@ mod state;
 use state::{Host, Live, Meter, Plan, State};
 use std::process::exit;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SAMPLE: u64 = 10;
 /// The server was removed in the panel. The service file does not restart after this one.
@@ -25,7 +25,8 @@ enum Refusal {
 
 /// What the panel says about someone looking at this server.
 enum Viewer {
-    Here,
+    /// Seconds between two readings.
+    Here(u64),
     /// Seconds until it is worth asking again.
     Nobody(u64),
     Removed,
@@ -99,7 +100,8 @@ impl Panel {
             Ok(mut answer) => {
                 let text = answer.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
                 match text.split_whitespace().collect::<Vec<_>>()[..] {
-                    ["1"] => Viewer::Here,
+                    ["1"] => Viewer::Here(5),
+                    ["1", every] => Viewer::Here(every.parse().unwrap_or(5).clamp(1, 300)),
                     // Never less than a second, so a mistake in the panel cannot make this a busy loop.
                     ["0", wait] => Viewer::Nobody(wait.parse().unwrap_or(600).clamp(1, 3600)),
                     _ => Viewer::Nobody(600),
@@ -124,10 +126,11 @@ fn watch(panel: Panel, state: Arc<Mutex<State>>, live: Arc<Mutex<Live>>, host: A
             continue;
         }
         let first = reading.is_empty();
+        let sent = Instant::now();
         match panel.live(std::mem::take(&mut reading)) {
-            Viewer::Here => {
+            Viewer::Here(every) => {
                 if !first {
-                    std::thread::sleep(Duration::from_secs(5));
+                    std::thread::sleep(Duration::from_secs(every).saturating_sub(sent.elapsed()));
                 }
                 reading = live.lock().map(|mut l| l.report(&host)).unwrap_or_default();
             }
