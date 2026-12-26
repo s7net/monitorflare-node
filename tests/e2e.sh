@@ -25,7 +25,7 @@ install "$(jq -r .token <<<"$new")"
 [ "$(sudo stat -c %a /etc/monitorflare-node.env)" = 600 ]
 systemctl is-enabled -q monitorflare-node
 wait_for 150 "$id" '.last != null' true
-field "$id" . | jq -e --argjson cores "$(nproc)" --arg host "$(hostname)" '.info.cores == $cores and .info.host == $host and .last[7] > 1 and .last[19] > 1 and (.last | length) == 22 and (.info.busy | length) == $cores and (.info.top | length) > 3 and (.info.disks | length) > 0 and .info.disks[0][0] == "/"'
+field "$id" . | jq -e --argjson cores "$(nproc)" --arg host "$(hostname)" '.info.cores == $cores and .info.host == $host and .last[7] > 1 and .last[19] > 1 and (.last | length) == 51 and .last[27] > 0 and .last[40] > 0 and (.info.units | length) > 2 and (.info.cards | length) > 0 and (.info.ports | map(.[0]) | index(8799)) != null and (.info.busy | length) == $cores and (.info.top | length) > 3 and (.info.disks | length) > 0 and .info.disks[0][0] == "/"'
 pid=$(systemctl show -p MainPID --value monitorflare-node)
 [ "$(ps -o user= -p "$pid")" != root ]
 used=$(awk -v k="$(getconf CLK_TCK)" '{print ($14 + $15) * 1000 / k}' "/proc/$pid/stat"); age=$(ps -o etimes= -p "$pid" | tr -d ' ')
