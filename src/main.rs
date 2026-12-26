@@ -87,15 +87,23 @@ impl Panel {
 impl Panel {
     /// With an empty reading the panel holds the request until someone opens the page, about 90 seconds at most.
     fn live(&self, reading: String) -> Viewer {
-        let sent = self
-            .agent
-            .post(format!("{}/live", self.url))
-            .config()
-            .timeout_global(Some(Duration::from_secs(120)))
-            .build()
-            .header("Authorization", &format!("Bearer {}", self.token))
-            .header("Content-Type", "application/json")
-            .send(reading.as_bytes());
+        let send = || {
+            self
+                .agent
+                .post(format!("{}/live", self.url))
+                .config()
+                .timeout_global(Some(Duration::from_secs(120)))
+                .build()
+                .header("Authorization", &format!("Bearer {}", self.token))
+                .header("Content-Type", "application/json")
+                .send(reading.as_bytes())
+        };
+        // The panel may close a kept connection just as a reading goes out on it: once more, on a new one.
+        let sent = match send() {
+            Err(ureq::Error::StatusCode(code)) => Err(ureq::Error::StatusCode(code)),
+            Err(_) => send(),
+            answer => answer,
+        };
         match sent {
             Ok(mut answer) => {
                 let text = answer.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
