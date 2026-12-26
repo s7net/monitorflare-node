@@ -55,7 +55,7 @@ seen=
 for _ in $(seq 130); do seen=$(api $P/api/admin/agents | jq -c --arg g "$good" --arg b "$bad" '[.services[] | select(.id == $g or .id == $b) | {n: .name, ok: .ballots[0].ok}] | sort_by(.n) | map(.ok)'); [ "$seen" = '[false,true]' ] && break; sleep 1; done
 [ "$seen" = '[false,true]' ] || { echo "::error::agent results: $(api $P/api/admin/agents | jq -c .)"; exit 1; }
 echo "::notice::memory with checks $(awk '/VmRSS/{print $2}' "/proc/$pid/status") kB"
-api -X DELETE "$P/api/services/$good" >/dev/null; api -X DELETE "$P/api/services/$bad" >/dev/null
+for s in "$good" "$bad"; do curl -fsS -X DELETE -H "cookie: $COOKIE" "$P/api/services/$s" >/dev/null; done
 fi
 
 say "running it again without a token updates it"
