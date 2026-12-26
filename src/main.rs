@@ -1,6 +1,8 @@
 //! MonitorFlare node: a reading every 10 seconds, one point a minute, and one small request every few minutes.
 //! While someone has the server's page open in the panel, it also sends the last seconds every five seconds.
-//! It only reports. Nothing that comes back can run a command here.
+//! Chosen as an agent in the panel, it also checks websites and ports from here and puts the results in its reports.
+//! It only reads and reports. Nothing that comes back can run a command here.
+mod checks;
 mod metrics;
 mod pull;
 mod state;
@@ -65,7 +67,8 @@ impl Panel {
         })
     }
 
-    fn send(&self, report: String) -> Result<Plan, Refusal> {
+    /// The plan, and for an agent the list of checks behind it.
+    fn send(&self, report: String) -> Result<(Plan, Option<String>), Refusal> {
         let sent = self
             .agent
             .post(format!("{}/report", self.url))
@@ -74,8 +77,9 @@ impl Panel {
             .send(report.as_bytes());
         match sent {
             Ok(mut answer) => {
-                let text = answer.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
-                Plan::parse(&text).ok_or_else(|| Refusal::Other("the address answered, but not as MonitorFlare".into()))
+                let text = answer.body_mut().with_config().limit(1024 * 1024).read_to_string().unwrap_or_default();
+                let (plan, list) = text.split_once('\n').map_or((text.as_str(), None), |(plan, list)| (plan, Some(list.to_string())));
+                Plan::parse(plan).map(|plan| (plan, list)).ok_or_else(|| Refusal::Other("the address answered, but not as MonitorFlare".into()))
             }
             Err(ureq::Error::StatusCode(410)) => Err(Refusal::Removed),
             Err(ureq::Error::StatusCode(401)) => Err(Refusal::Other("the token is not valid any more; copy a new install command from the panel".into())),
@@ -169,7 +173,7 @@ fn main() {
     // For the installer: says hello to the panel and prints the port it wants open, or 0.
     if std::env::args().nth(1).as_deref() == Some("--check") {
         match panel.send(first.report(&host, now(), 0)) {
-            Ok(plan) => println!("{}", plan.port),
+            Ok((plan, _)) => println!("{}", plan.port),
             Err(Refusal::Removed) => {
                 eprintln!("this server was removed from the panel");
                 exit(REMOVED)
@@ -190,6 +194,7 @@ fn main() {
         // Without this thread only the live view is missing.
         let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || watch(panel, state, live, host));
     }
+    checks::start(state.clone(), panel.url.starts_with("http://"));
     let mut listening = 0u16;
     let mut meter = Meter::new();
     let mut minute = now() / 60;
@@ -212,10 +217,12 @@ fn main() {
         }
 
         let (report, plan, hot, newest) = {
-            let s = state.lock().unwrap();
+            let mut s = state.lock().unwrap();
             let due = if fails > 0 {
                 // Every minute at first, then every five.
                 ended && (fails < 5 || minutes % 5 == 0)
+            } else if s.checks.news {
+                true
             } else {
                 // A server that nobody asks, for example because its port is closed, reports by itself meanwhile.
                 let asked = s.plan.port > 0 && s.asked + 15 > minute;
@@ -224,12 +231,18 @@ fn main() {
                 ended && (minutes <= 3 || (minute + turn(&panel.token)) % every == 0 || s.hot != told && s.hot.is_some())
             };
             let newest = s.points.back().map_or(0, |p| p.minute);
-            ((say_hello || due).then(|| s.report(&host, time, sent)), s.plan, s.hot, newest)
+            let report = (say_hello || due).then(|| s.report(&host, time, sent));
+            // What did not arrive is news again; see below.
+            if report.is_some() {
+                s.checks.news = false;
+            }
+            (report, s.plan, s.hot, newest)
         };
         if let Some(report) = report {
             say_hello = false;
             match panel.send(report) {
-                Ok(next) => {
+                Ok((next, list)) => {
+                    state.lock().unwrap().checks.take(list.as_deref());
                     if fails > 0 {
                         eprintln!("connected again");
                     }
@@ -262,6 +275,7 @@ fn main() {
                         eprintln!("could not send: {e}; trying again");
                     }
                     fails += 1;
+                    state.lock().unwrap().checks.news = true;
                 }
             }
         }

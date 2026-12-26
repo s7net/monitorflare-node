@@ -1,4 +1,5 @@
 //! What is remembered between readings, and the report made from it.
+use crate::checks::Checks;
 use crate::metrics::{self, Card, Counters, Cpu, Disk, Memory, Unit};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
@@ -94,6 +95,7 @@ pub struct State {
     pub hot: Option<[bool; 3]>,
     /// When the panel last asked for the numbers, in minutes.
     pub asked: u64,
+    pub checks: Checks,
     now: Snapshot,
 }
 
@@ -186,7 +188,9 @@ impl State {
             }
             out.push(']');
         });
-        out.push_str("]}");
+        out.push(']');
+        self.checks.write(&mut out);
+        out.push('}');
         out
     }
 }
@@ -393,7 +397,7 @@ impl Meter {
     }
 }
 
-fn quote(text: &str) -> String {
+pub fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars().take(120) {
         match c {

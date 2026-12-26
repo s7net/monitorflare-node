@@ -44,6 +44,20 @@ api "$P/api/admin/nodes/$id/live?every=1" | jq -e --argjson first "$first" '.at 
 api "$P/api/admin/nodes/$id/live?every=0" >/dev/null; sleep 3
 api "$P/api/admin/nodes/$id/live?every=1" | jq -e '.supported and .at == null' >/dev/null
 
+# The released program and the panel of a new release may be some minutes apart, so this is for the one built here.
+if [ -z "${PUBLISHED:-}" ]; then
+say "an agent checks services"
+service() { api $P/api/services -d "$1" | jq -r '.id // .service.id'; }
+good=$(service '{"name":"good","url":"http://127.0.0.1:8799/api/version","method":"GET","timeout":5000,"expectedStatus":200,"checkType":"direct","keyword":"mf-build"}')
+bad=$(service '{"name":"bad","url":"127.0.0.1:1","method":"GET","timeout":2000,"expectedStatus":200,"checkType":"tcp"}')
+api -X PUT $P/api/admin/agents -d "{\"nodes\":[\"$id\"],\"services\":[\"$good\",\"$bad\"]}" >/dev/null
+seen=
+for _ in $(seq 130); do seen=$(api $P/api/admin/agents | jq -c --arg g "$good" --arg b "$bad" '[.services[] | select(.id == $g or .id == $b) | {n: .name, ok: .ballots[0].ok}] | sort_by(.n) | map(.ok)'); [ "$seen" = '[false,true]' ] && break; sleep 1; done
+[ "$seen" = '[false,true]' ] || { echo "::error::agent results: $(api $P/api/admin/agents | jq -c .)"; exit 1; }
+echo "::notice::memory with checks $(awk '/VmRSS/{print $2}' "/proc/$pid/status") kB"
+api -X DELETE "$P/api/services/$good" >/dev/null; api -X DELETE "$P/api/services/$bad" >/dev/null
+fi
+
 say "running it again without a token updates it"
 install
 sleep 1; [ "$(systemctl show -p MainPID --value monitorflare-node)" != "$pid" ]
@@ -56,7 +70,9 @@ if mf-node nonsense 2>/dev/null; then exit 1; fi
 mf-node stop; if systemctl is-active -q monitorflare-node; then exit 1; fi
 if mf-node status >/dev/null; then exit 1; fi
 mf-node start; systemctl is-active -q monitorflare-node
-[ "$(mf-node version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
+# A new release is out some minutes before the panel that installs it, so the released one is compared with the panel.
+if [ -n "${PUBLISHED:-}" ]; then wanted=$(api $P/api/admin/nodes | jq -r .version); else wanted=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); fi
+[ "$(mf-node version)" = "$wanted" ]
 # The panel hands out released files only.
 if [ -n "${PUBLISHED:-}" ]; then mf-node update | grep "already the newest" >/dev/null; fi
 
