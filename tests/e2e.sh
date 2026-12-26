@@ -32,6 +32,13 @@ used=$(awk -v k="$(getconf CLK_TCK)" '{print ($14 + $15) * 1000 / k}' "/proc/$pi
 echo "::notice::memory $(awk '/VmRSS/{print $2}' "/proc/$pid/status") kB (private $(sudo awk '/^Private/{s+=$2} END{print s}' "/proc/$pid/smaps_rollup") kB), CPU $used ms in $age s, $(sudo ls "/proc/$pid/task" | wc -l) thread(s)"
 [ "$(awk '/VmRSS/{print $2}' "/proc/$pid/status")" -lt 16000 ]
 
+say "live numbers while the page is open"
+# live_for <seconds> <id>: asks like an open page until a reading arrives.
+live_for() { for _ in $(seq "$1"); do api "$P/api/admin/nodes/$2/live" | jq -e '.supported and .at > 0 and (.point | length) == 51 and .info.cores > 0' >/dev/null && return; sleep 1; done; echo "::error::no live numbers: $(api "$P/api/admin/nodes/$2/live" | head -c 300)"; return 1; }
+live_for 20 "$id"
+first=$(api "$P/api/admin/nodes/$id/live" | jq .at); sleep 7
+[ "$(api "$P/api/admin/nodes/$id/live" | jq .at)" -gt "$first" ]
+
 say "running it again without a token updates it"
 install
 sleep 1; [ "$(systemctl show -p MainPID --value monitorflare-node)" != "$pid" ]
@@ -57,6 +64,7 @@ for _ in $(seq 20); do ss -ltn | grep -q :9797 && break; sleep 1; done
 curl -fsS "$P/__scheduled?cron=*+*+*+*+*" >/dev/null
 wait_for 10 "$other" .state up
 [ "$(field "$other" .closed)" = false ]
+live_for 3 "$other"
 
 say "removed in the panel: it stops by itself"
 curl -fsS -X DELETE -H "cookie: $COOKIE" "$P/api/admin/nodes/$other" >/dev/null

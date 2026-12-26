@@ -1,10 +1,11 @@
 //! MonitorFlare node: a reading every 10 seconds, one point a minute, and one small request every few minutes.
+//! While someone has the server's page open in the panel, it also sends the last seconds every five seconds.
 //! It only reports. Nothing that comes back can run a command here.
 mod metrics;
 mod pull;
 mod state;
 
-use state::{Host, Meter, Plan, State};
+use state::{Host, Live, Meter, Plan, State};
 use std::process::exit;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,15 @@ enum Refusal {
     Other(String),
 }
 
+/// What the panel says about someone looking at this server.
+enum Viewer {
+    Here,
+    /// Seconds until it is worth asking again.
+    Nobody(u64),
+    Removed,
+}
+
+#[derive(Clone)]
 struct Panel {
     agent: ureq::Agent,
     url: String,
@@ -49,7 +59,7 @@ impl Panel {
             .into();
         Ok(Panel {
             agent,
-            url: format!("{url}/api/node/report"),
+            url: format!("{url}/api/node"),
             token: var("MF_TOKEN")?,
         })
     }
@@ -57,7 +67,7 @@ impl Panel {
     fn send(&self, report: String) -> Result<Plan, Refusal> {
         let sent = self
             .agent
-            .post(&self.url)
+            .post(format!("{}/report", self.url))
             .header("Authorization", &format!("Bearer {}", self.token))
             .header("Content-Type", "application/json")
             .send(report.as_bytes());
@@ -69,6 +79,60 @@ impl Panel {
             Err(ureq::Error::StatusCode(410)) => Err(Refusal::Removed),
             Err(ureq::Error::StatusCode(401)) => Err(Refusal::Other("the token is not valid any more; copy a new install command from the panel".into())),
             Err(e) => Err(Refusal::Other(e.to_string())),
+        }
+    }
+}
+
+impl Panel {
+    /// With an empty reading the panel holds the request until someone opens the page, about 90 seconds at most.
+    fn live(&self, reading: String) -> Viewer {
+        let sent = self
+            .agent
+            .post(format!("{}/live", self.url))
+            .config()
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .send(reading.as_bytes());
+        match sent {
+            Ok(mut answer) => {
+                let text = answer.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default();
+                match text.split_whitespace().collect::<Vec<_>>()[..] {
+                    ["1"] => Viewer::Here,
+                    // Never less than a second, so a mistake in the panel cannot make this a busy loop.
+                    ["0", wait] => Viewer::Nobody(wait.parse().unwrap_or(600).clamp(1, 3600)),
+                    _ => Viewer::Nobody(600),
+                }
+            }
+            Err(ureq::Error::StatusCode(410)) => Viewer::Removed,
+            // A panel from before this existed, or a token that is not valid any more.
+            Err(ureq::Error::StatusCode(400..=499)) => Viewer::Nobody(600),
+            Err(_) => Viewer::Nobody(30),
+        }
+    }
+}
+
+/// Waits for someone to open this server's page and sends readings while they look. Reports go on beside it.
+fn watch(panel: Panel, state: Arc<Mutex<State>>, live: Arc<Mutex<Live>>, host: Arc<Host>) {
+    let mut reading = String::new();
+    loop {
+        // A panel that asks this server also asks for the live numbers itself.
+        let asked = state.lock().is_ok_and(|s| s.plan.port > 0 && s.asked + 15 > now() / 60);
+        if asked {
+            std::thread::sleep(Duration::from_secs(60));
+            continue;
+        }
+        let first = reading.is_empty();
+        match panel.live(std::mem::take(&mut reading)) {
+            Viewer::Here => {
+                if !first {
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                reading = live.lock().map(|mut l| l.report(&host)).unwrap_or_default();
+            }
+            Viewer::Nobody(seconds) => std::thread::sleep(Duration::from_secs(seconds)),
+            Viewer::Removed => return,
         }
     }
 }
@@ -109,6 +173,12 @@ fn main() {
 
     let secret = panel.token.rsplit('.').next().unwrap_or_default().to_string();
     let state = Arc::new(Mutex::new(first));
+    let live = Arc::new(Mutex::new(Live::default()));
+    {
+        let (panel, state, live, host) = (panel.clone(), state.clone(), live.clone(), host.clone());
+        // Without this thread only the live view is missing.
+        let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || watch(panel, state, live, host));
+    }
     let mut listening = 0u16;
     let mut meter = Meter::new();
     let mut minute = now() / 60;
@@ -159,7 +229,7 @@ fn main() {
                             eprintln!("the panel changed how it reads this server; starting again");
                             exit(0);
                         }
-                        match pull::listen(next.port, pull::Keys::new(&secret), state.clone(), host.clone()) {
+                        match pull::listen(next.port, pull::Keys::new(&secret), state.clone(), live.clone(), host.clone()) {
                             Ok(()) => {
                                 listening = next.port;
                                 eprintln!("MonitorFlare can ask on port {listening}");

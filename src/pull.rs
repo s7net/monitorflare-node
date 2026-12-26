@@ -2,8 +2,9 @@
 //! and the answer is encrypted, so the open port tells nothing to anyone else.
 //!
 //! Question: `MF1 <nonce> <after> <cpu> <mem> <disk> <hmac-sha256 of what comes before>\n`
+//! Or, while someone has the server's page open: `LIVE <nonce> <hmac>` for the last seconds.
 //! Answer:   12 random bytes, then the report with AES-256-GCM and the nonce as extra data.
-use crate::state::{Host, State};
+use crate::state::{Host, Live, State};
 use ring::{
     aead, digest, hmac,
     rand::{SecureRandom, SystemRandom},
@@ -38,10 +39,16 @@ impl Keys {
         }
     }
 
-    /// The nonce, the last minute the panel has, and its limits.
-    fn check<'a>(&self, line: &'a str) -> Option<(&'a str, u64, [f64; 3])> {
+    /// The question without its signature, when that is right.
+    fn signed<'a>(&self, line: &'a str) -> Option<&'a str> {
         let (text, tag) = line.trim_end().rsplit_once(' ')?;
         hmac::verify(&self.ask, text.as_bytes(), &unhex(tag)?).ok()?;
+        Some(text)
+    }
+
+    /// The nonce, the last minute the panel has, and its limits.
+    fn check<'a>(&self, line: &'a str) -> Option<(&'a str, u64, [f64; 3])> {
+        let text = self.signed(line)?;
         let f: Vec<&str> = text.split(' ').collect();
         let ["MF1", nonce, after, cpu, mem, disk] = f[..] else { return None };
         let limit = |s: &str| s.parse::<f64>().ok().filter(|l| (0.0..=100.0).contains(l));
@@ -84,8 +91,13 @@ fn question(stream: &mut TcpStream) -> Option<String> {
     String::from_utf8(line).ok()
 }
 
-fn answer(mut stream: TcpStream, keys: &Keys, state: &Mutex<State>, host: &Host) -> Option<()> {
+fn answer(mut stream: TcpStream, keys: &Keys, state: &Mutex<State>, live: &Mutex<Live>, host: &Host) -> Option<()> {
     let line = question(&mut stream)?;
+    if let Some(nonce) = keys.signed(&line)?.strip_prefix("LIVE ") {
+        let report = live.lock().ok()?.report(host);
+        stream.set_write_timeout(Some(PATIENCE)).ok()?;
+        return stream.write_all(&keys.seal(nonce, report)?).ok();
+    }
     let (nonce, after, limits) = keys.check(&line)?;
     let report = {
         let mut s = state.lock().ok()?;
@@ -97,7 +109,7 @@ fn answer(mut stream: TcpStream, keys: &Keys, state: &Mutex<State>, host: &Host)
     stream.write_all(&keys.seal(nonce, report)?).ok()
 }
 
-pub fn listen(port: u16, keys: Keys, state: Arc<Mutex<State>>, host: Arc<Host>) -> std::io::Result<()> {
+pub fn listen(port: u16, keys: Keys, state: Arc<Mutex<State>>, live: Arc<Mutex<Live>>, host: Arc<Host>) -> std::io::Result<()> {
     // Dual stack where there is IPv6, plain IPv4 where it is turned off.
     let listener = TcpListener::bind(("::", port)).or_else(|_| TcpListener::bind(("0.0.0.0", port)))?;
     let (keys, busy) = (Arc::new(keys), Arc::new(AtomicUsize::new(0)));
@@ -111,9 +123,9 @@ pub fn listen(port: u16, keys: Keys, state: Arc<Mutex<State>>, host: Arc<Host>) 
                 continue;
             }
             busy.fetch_add(1, Ordering::SeqCst);
-            let (keys, state, host, mine) = (keys.clone(), state.clone(), host.clone(), busy.clone());
+            let (keys, state, live, host, mine) = (keys.clone(), state.clone(), live.clone(), host.clone(), busy.clone());
             let started = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-                answer(stream, &keys, &state, &host);
+                answer(stream, &keys, &state, &live, &host);
                 mine.fetch_sub(1, Ordering::SeqCst);
             });
             if started.is_err() {
@@ -140,6 +152,8 @@ mod tests {
         assert_eq!(keys.check(&format!("{text} {}\n", sign(&keys))), Some(("abcd", 100, [90.0, 90.0, 85.0])));
         assert!(keys.check(&format!("{text} {}\n", sign(&Keys::new("other")))).is_none());
         assert!(keys.check(&format!("{} {}\n", text.replace("100", "0"), sign(&keys))).is_none());
+        let live = format!("LIVE abcd {}", hex(hmac::sign(&keys.ask, b"LIVE abcd").as_ref()));
+        assert_eq!((keys.signed(&live), keys.check(&live)), (Some("LIVE abcd"), None));
         for bad in ["", "\n", "MF1", "GET / HTTP/1.1\r\n", "MF1 a 1 1 1 1 zz", "MF1 a 1 1 1 1 é1"] {
             assert!(keys.check(bad).is_none());
         }

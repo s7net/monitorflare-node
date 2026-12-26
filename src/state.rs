@@ -2,7 +2,7 @@
 use crate::metrics::{self, Card, Counters, Cpu, Disk, Memory, Unit};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Two hours: what a longer outage of the connection loses is the oldest part.
 const KEEP: usize = 120;
@@ -256,6 +256,32 @@ pub struct Meter {
     max: f64,
 }
 
+/// Readings of a few seconds, only while someone has this server's page open. They do not touch the minutes.
+#[derive(Default)]
+pub struct Live {
+    meter: Option<Meter>,
+    report: String,
+}
+
+impl Live {
+    pub fn report(&mut self, host: &Host) -> String {
+        let age = self.meter.as_ref().map(|m| m.start.at.elapsed());
+        // Two open pages share a reading instead of cutting each other's stretch short.
+        if age.is_some_and(|a| a < Duration::from_secs(3)) && !self.report.is_empty() {
+            return self.report.clone();
+        }
+        if age.is_none_or(|a| a > Duration::from_secs(30)) {
+            self.meter = Some(Meter::new());
+            std::thread::sleep(Duration::from_millis(1100));
+        }
+        let meter = self.meter.get_or_insert_with(Meter::new);
+        let time = crate::now();
+        let (point, now) = meter.finish(time / 60);
+        self.report = State { points: [point].into(), now, ..Default::default() }.report(host, time, 0);
+        self.report.clone()
+    }
+}
+
 /// The ones that use the most CPU, and the ones that use the most memory. Processes of one name are added up.
 fn top(processes: HashMap<u32, metrics::Process>, before: &HashMap<u32, u64>, total: u64) -> Vec<(String, u32, f64, u64, u64)> {
     let page = metrics::page_size();
@@ -416,6 +442,14 @@ mod tests {
         assert!(point.values.iter().all(|v| v.is_finite() && *v >= 0.0), "{point:?}");
         assert!(point.values[MEMORY] > 0.0 && point.values[DISK] > 0.0 && point.values[20] > 0.0, "{point:?}");
         assert!(!now.cores.is_empty() && !now.processes.is_empty());
+    }
+
+    #[test]
+    fn a_live_reading_is_one_point_and_is_shared() {
+        let mut live = Live::default();
+        let first = live.report(&Host::read());
+        assert_eq!(first.split("\"p\":[[").nth(1).unwrap().split(',').count(), COLUMNS + 1, "{first}");
+        assert_eq!(live.report(&Host::read()), first);
     }
 
     #[test]
